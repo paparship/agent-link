@@ -82,7 +82,8 @@ func RunTaskSend(target, taskID, content string, interrupt bool, title string) e
 
 	fmt.Printf("✓ Task %s sent to %s\n", taskID, target)
 	displayRecipientStatus(sendResp.RecipientStatus)
-	fmt.Print("  Result will be delivered via notification when done — no need to poll.\n")
+	// Result returns as an inbox message, injected only while idle (issue 43).
+	fmt.Print("  Result will be delivered when done — end your turn to receive it (no need to poll).\n")
 	return nil
 }
 

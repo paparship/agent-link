@@ -56,6 +56,8 @@ func RunSend(target, content string, interrupt bool, title string) error {
 	json.NewDecoder(resp.Body).Decode(&result)
 
 	fmt.Printf("✓ message delivered (id: %s)\n", result.ID)
+	// Replies are injected only while this session is idle (issue 43).
+	fmt.Print("  To receive the reply, end your turn.\n")
 	displayRecipientStatus(result.RecipientStatus)
 
 	return nil
