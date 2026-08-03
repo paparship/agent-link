@@ -197,6 +197,10 @@ type launchOpts struct {
 	// Only, when non-empty, launches just that single session (used by
 	// `session add`). When empty, launches "main" and "worker".
 	Only string
+	// Sessions, when non-empty (and Only is empty), is the explicit set to
+	// launch — used by restart to relaunch every configured session instead
+	// of the hardcoded main/worker (issue 44). Empty → main+worker default.
+	Sessions []string
 }
 
 // launchSessions starts tmux session(s) + optional poller under baseDir.
@@ -218,9 +222,12 @@ func launchSessions(baseDir, defaultAgent string, opts launchOpts) (map[string]s
 	selfExe, _ := os.Executable()
 
 	var sessions []string
-	if opts.Only != "" {
+	switch {
+	case opts.Only != "":
 		sessions = []string{opts.Only}
-	} else {
+	case len(opts.Sessions) > 0:
+		sessions = opts.Sessions
+	default:
 		sessions = []string{"main", "worker"}
 	}
 	recorded := map[string]string{}

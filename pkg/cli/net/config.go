@@ -181,24 +181,49 @@ func ReadTOMLSection(content, section string) map[string]string {
 // session_id, preserving all other config fields. If [sessions] is absent,
 // it is appended.
 func UpdateSessionID(configPath, sessionName, sessionID string) error {
-	data, err := os.ReadFile(configPath)
+	content, err := readConfig(configPath)
 	if err != nil {
-		return fmt.Errorf("cannot read config: %w", err)
+		return err
 	}
-	content := string(data)
-
 	sessions := ReadTOMLSection(content, "sessions")
 	if sessions == nil {
 		sessions = map[string]string{}
 	}
 	sessions[sessionName] = sessionID
+	return os.WriteFile(configPath, []byte(rebuildWithSessions(content, sessions)), 0600)
+}
 
-	// Rebuild: keep everything up to [sessions], then rewrite [sessions].
-	var rebuilt strings.Builder
-	var beforeSessions strings.Builder
+// RemoveSessionID deletes sessionName from the [sessions] segment, preserving
+// all other config fields. No-op if the session (or the segment) is absent.
+// Called by `session remove` so the local config stays in sync with the
+// server (issue 44).
+func RemoveSessionID(configPath, sessionName string) error {
+	content, err := readConfig(configPath)
+	if err != nil {
+		return err
+	}
+	sessions := ReadTOMLSection(content, "sessions")
+	if _, ok := sessions[sessionName]; !ok {
+		return nil
+	}
+	delete(sessions, sessionName)
+	return os.WriteFile(configPath, []byte(rebuildWithSessions(content, sessions)), 0600)
+}
+
+func readConfig(configPath string) (string, error) {
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		return "", fmt.Errorf("cannot read config: %w", err)
+	}
+	return string(data), nil
+}
+
+// rebuildWithSessions returns content with its [sessions] segment replaced by
+// the given map (the segment is appended if absent).
+func rebuildWithSessions(content string, sessions map[string]string) string {
+	var out strings.Builder
 	inSessions := false
 	sessionsWritten := false
-
 	for _, line := range strings.Split(content, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
@@ -206,7 +231,7 @@ func UpdateSessionID(configPath, sessionName, sessionID string) error {
 			if sectionName == "sessions" {
 				inSessions = true
 				if !sessionsWritten {
-					beforeSessions.WriteString(BuildSessionsSection(sessions))
+					out.WriteString(BuildSessionsSection(sessions))
 					sessionsWritten = true
 				}
 				continue
@@ -218,16 +243,13 @@ func UpdateSessionID(configPath, sessionName, sessionID string) error {
 		if inSessions {
 			continue
 		}
-		beforeSessions.WriteString(line)
-		beforeSessions.WriteString("\n")
+		out.WriteString(line)
+		out.WriteString("\n")
 	}
-
-	rebuilt.WriteString(beforeSessions.String())
 	if !sessionsWritten {
-		rebuilt.WriteString(BuildSessionsSection(sessions))
+		out.WriteString(BuildSessionsSection(sessions))
 	}
-
-	return os.WriteFile(configPath, []byte(rebuilt.String()), 0600)
+	return out.String()
 }
 
 func BuildSessionsSection(sessions map[string]string) string {

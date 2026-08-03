@@ -153,6 +153,19 @@ func RunSessionRemove(name string) error {
 		return err
 	}
 
+	// Kill the session's tmux (agent + poller) so it doesn't linger as an
+	// orphan process the server no longer knows about (issue 44). "=" exact
+	// session target works on tmux 2.7.
+	exec.Command("tmux", "kill-session", "-t", "="+name).Run()
+	exec.Command("tmux", "kill-session", "-t", "="+name+"-poller").Run()
+
+	// Drop it from local config [sessions] so list/restart stop resurrecting
+	// it (issue 44). Best-effort: server is already updated.
+	configPath := filepath.Join(os.Getenv("HOME"), ".agentlink", "config.toml")
+	if err := api.RemoveSessionID(configPath, name); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: removed from server but could not update config: %v\n", err)
+	}
+
 	// Remove local directory
 	sessionDir := filepath.Join(cfg.BaseDir, name)
 	if err := os.RemoveAll(sessionDir); err != nil {

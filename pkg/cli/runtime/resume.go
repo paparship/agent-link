@@ -48,9 +48,12 @@ func RunResume() error {
 	// Relaunch tmux sessions with Resume=true → each session's Claude Code is
 	// resumed via --continue (most recent conversation in that dir), which is
 	// unambiguous per-session and survives an in-session /clear (see issue 34).
+	// Relaunch every configured session (not just main/worker) so restart and
+	// its printed list agree with reality (issue 44).
 	if _, err := launchSessions(cfg.BaseDir, cfg.Agent, launchOpts{
-		Resume: true,
-		NoPoll: !cfg.Poll.Enabled,
+		Resume:   true,
+		NoPoll:   !cfg.Poll.Enabled,
+		Sessions: sessionNames,
 	}); err != nil {
 		return err
 	}
