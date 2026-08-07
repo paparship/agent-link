@@ -289,7 +289,10 @@ func RunAttach(session string) error {
 	// Code under root); `exec` hands the pane tty straight to the agent so the
 	// TUI is unaffected. envPrefix is empty when not running as root.
 	inner := rootEnvPrefix(launcher) + "exec " + shellJoin(append([]string{name}, args...))
-	cmdArgs := []string{"new-session", "-c", sessionDir, "sh", "-c", inner}
+	// "-s session" names the session so its poller (which targets "=session")
+	// keeps finding it. Without it tmux assigns an auto-incrementing numeric
+	// name, orphaning the poller and littering numeric sessions (issue 45).
+	cmdArgs := []string{"new-session", "-s", session, "-c", sessionDir, "sh", "-c", inner}
 	cmd := exec.Command("tmux", cmdArgs...)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
