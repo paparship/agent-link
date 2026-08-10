@@ -268,7 +268,10 @@ func RunAttach(session string) error {
 	hasSession := exec.Command("tmux", "has-session", "-t", "="+session).Run() == nil
 
 	if hasSession {
-		cmd := exec.Command("tmux", "attach", "-t", "="+session)
+		// "-d" detaches any other client already on this session, so the new
+		// client isn't size-constrained to a smaller/stale one left behind on
+		// a previous device ("size NxM from a smaller client") — issue 46.
+		cmd := exec.Command("tmux", "attach", "-d", "-t", "="+session)
 		cmd.Stdin = os.Stdin
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr

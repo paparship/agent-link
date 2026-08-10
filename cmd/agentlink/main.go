@@ -139,7 +139,7 @@ func cmdInit(args []string) {
 	// matching, so a failed "main" launch (only "main-poller" left) would drop
 	// the user into the blank poller window instead of erroring (see issue 32;
 	// RunAttach was fixed but this post-init attach was missed).
-	attach := exec.Command("tmux", "attach", "-t", "=main")
+	attach := exec.Command("tmux", "attach", "-d", "-t", "=main")
 	attach.Stdin = os.Stdin
 	attach.Stdout = os.Stdout
 	attach.Stderr = os.Stderr
