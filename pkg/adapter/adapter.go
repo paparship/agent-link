@@ -80,6 +80,10 @@ var registry = map[string]agentSpec{
 		newLauncher: func() AgentLauncher { return &TclaudeLauncher{} },
 		newDetector: func() IdleDetector { return &ClaudeCodeDetector{} },
 	},
+	"dsh-tui": {
+		newLauncher: func() AgentLauncher { return &DshTuiLauncher{} },
+		newDetector: func() IdleDetector { return &DshTuiDetector{} },
+	},
 }
 
 // NewLauncher returns an AgentLauncher for the named agent, or nil if unknown.
