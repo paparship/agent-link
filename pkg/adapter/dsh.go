@@ -7,13 +7,41 @@ import (
 	"strings"
 )
 
+// dshStatusPath / dshSessionPath return the per-session files the bridge
+// plugin writes to. Keyed by agentlink session so multiple dsh sessions on one
+// device don't clobber each other (issue 47). The bridge derives the same
+// paths from the AGENTLINK_SESSION env var the launcher injects. An empty
+// session falls back to the unsuffixed legacy path.
+func dshStatusPath(session string) string {
+	if session == "" {
+		return "/tmp/dsh-agent-status"
+	}
+	return "/tmp/dsh-agent-status-" + session
+}
+
+func dshSessionPath(session string) string {
+	return dshStatusPath(session) + ".session"
+}
+
 // DshTuiLauncher implements AgentLauncher for DeepSeek Harness TUI (dsh --profile tui).
 //
 // It launches dsh in a tmux session with the TUI profile. Session management
 // uses --resume/--continue for existing sessions, and relies on the bridge
 // plugin (dsh-agentlink-bridge) to expose the real session id after launch
-// since dsh does not support --session-id.
-type DshTuiLauncher struct{}
+// since dsh does not support --session-id. It is SessionScoped so its state
+// files are keyed per session (issue 47).
+type DshTuiLauncher struct{ session string }
+
+// UseSession scopes this launcher's state files to a specific session.
+func (l *DshTuiLauncher) UseSession(session string) { l.session = session }
+
+// ResetSessionState removes this session's stale status files before a launch,
+// so PostLaunchSessionID reads only the id THIS launch's bridge writes, not a
+// leftover from a previous run (issue 47). Best-effort.
+func (l *DshTuiLauncher) ResetSessionState() {
+	os.Remove(dshStatusPath(l.session))
+	os.Remove(dshSessionPath(l.session))
+}
 
 func (l *DshTuiLauncher) Command() (name string, args []string) {
 	return "dsh", []string{"--profile", "tui"}
@@ -36,10 +64,10 @@ func (l *DshTuiLauncher) NewSessionArgs(sessionID string) []string {
 	return []string{"--profile", "tui"}
 }
 
-// PostLaunchSessionID reads the real session id written by the bridge plugin.
-// Called after the agent has started, returns empty string if not yet available.
+// PostLaunchSessionID reads the real session id the bridge plugin wrote for
+// this session. Returns empty string if not yet available (caller polls).
 func (l *DshTuiLauncher) PostLaunchSessionID() string {
-	data, err := os.ReadFile("/tmp/dsh-agent-status.session")
+	data, err := os.ReadFile(dshSessionPath(l.session))
 	if err != nil {
 		return ""
 	}

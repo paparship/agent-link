@@ -203,6 +203,22 @@ type launchOpts struct {
 	Sessions []string
 }
 
+// agentlinkPostLaunchID is an optional interface launchers implement to
+// provide the session id after the agent process has started. Used by agents
+// that don't support --session-id (e.g. dsh-tui), where the real session id
+// is only known after the agent writes its session log.
+type agentlinkPostLaunchID interface {
+	PostLaunchSessionID() string
+}
+
+// sessionStateResetter is implemented by launchers that keep per-session
+// side-channel state (e.g. dsh's status files) which must be cleared before a
+// launch, so a post-launch read can't pick up a value left over from a
+// previous run (issue 47).
+type sessionStateResetter interface {
+	ResetSessionState()
+}
+
 // launchSessions starts tmux session(s) + optional poller under baseDir.
 // Returns a map of session name → Claude session_id.
 //
@@ -253,18 +269,38 @@ func launchSessions(baseDir, defaultAgent string, opts launchOpts) (map[string]s
 		}
 		name, _ := launcher.Command()
 
+		// Per-session scoping for agents whose external state is keyed by
+		// session (dsh-tui writes status/id to a per-session file). Set the
+		// session and clear stale state BEFORE launch so the injected
+		// AGENTLINK_SESSION env, the cleared file, and the post-launch read all
+		// line up (issue 47).
+		if ss, ok := launcher.(adapter.SessionScoped); ok {
+			ss.UseSession(session)
+		}
+		if r, ok := launcher.(sessionStateResetter); ok {
+			r.ResetSessionState()
+		}
+		_, isPostLaunch := launcher.(agentlinkPostLaunchID)
+
 		// Decide launch args + the session id we will record.
 		var args []string
 		var sid string
 		if opts.Resume {
 			args = launcher.ResumeArgs("") // --continue
 		} else {
-			var err error
-			sid, err = newSessionID()
+			genID, err := newSessionID()
 			if err != nil {
 				return nil, fmt.Errorf("cannot generate session id: %w", err)
 			}
-			args = launcher.NewSessionArgs(sid)
+			args = launcher.NewSessionArgs(genID)
+			// Agents that honor --session-id (claude) get the id we chose, so it
+			// IS the real id and we record it. Post-launch-id agents (dsh)
+			// ignore the arg and report their real id after launch, so we do
+			// NOT record the placeholder — a bogus id would make a later
+			// `restart --resume` fail (issue 47). sid stays "" until the poll.
+			if !isPostLaunch {
+				sid = genID
+			}
 		}
 
 		// Launch the agent through a shell wrapper that captures stderr and the
@@ -274,8 +310,13 @@ func launchSessions(baseDir, defaultAgent string, opts launchOpts) (map[string]s
 		// leaves no trace (see issue 32). stderr goes to the file; stdout stays
 		// on the pane tty so the TUI is unaffected.
 		logPath := sessionLogPath(session)
+		// AGENTLINK_SESSION lets a per-session agent's helper (dsh's bridge
+		// plugin) scope its state files to this session; agents that ignore the
+		// var are unaffected (issue 47). Session names are validated
+		// (letters/digits/-/_) so no quoting is needed.
+		envPrefix := "AGENTLINK_SESSION=" + session + " " + rootEnvPrefix(launcher)
 		wrapped := fmt.Sprintf("%s%s 2>>%s; echo \"[exited code=$? at $(date -u +%%Y-%%m-%%dT%%H:%%M:%%SZ)]\" >>%s",
-			rootEnvPrefix(launcher), shellJoin(append([]string{name}, args...)), shellQuote(logPath), shellQuote(logPath))
+			envPrefix, shellJoin(append([]string{name}, args...)), shellQuote(logPath), shellQuote(logPath))
 		cmdArgs := []string{"new-session", "-d", "-s", session, "-c", dir, "sh", "-c", wrapped}
 		if err := exec.Command("tmux", cmdArgs...).Run(); err != nil {
 			return nil, fmt.Errorf("cannot create tmux session %q: %w", session, err)
@@ -295,9 +336,24 @@ func launchSessions(baseDir, defaultAgent string, opts launchOpts) (map[string]s
 			continue
 		}
 
-		// Session is alive. For a fresh launch we already know the id (we chose
-		// it); for resume we let --continue pick the conversation and leave the
-		// recorded id empty (config's stored id is display-only after /clear).
+		// Session is alive. For claude (honors --session-id) sid already holds
+		// the real id; for claude resume it stays empty (--continue picks the
+		// conversation; the stored id is display-only after /clear).
+		//
+		// Post-launch-id agents (dsh-tui) don't support --session-id, so the
+		// real id only appears after the bridge writes it. Poll up to ~8s. On
+		// timeout sid stays "" so a later restart uses --continue rather than
+		// resuming a non-existent id (issue 47).
+		if isPostLaunch {
+			reader := launcher.(agentlinkPostLaunchID)
+			for i := 0; i < 8; i++ {
+				time.Sleep(time.Second)
+				if realID := reader.PostLaunchSessionID(); realID != "" {
+					sid = realID
+					break
+				}
+			}
+		}
 		recorded[session] = sid
 		if opts.Resume {
 			fmt.Printf("  %s ✓ (--continue)\n", session)

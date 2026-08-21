@@ -329,6 +329,12 @@ func RunPoll() error {
 	if detector == nil {
 		return fmt.Errorf("unknown agent type %q for session %q", agent, session)
 	}
+	// Per-session agents (dsh-tui) read a session-scoped status file; tell the
+	// detector which session it serves so it doesn't read a shared file that
+	// another session's agent is writing (issue 47).
+	if ss, ok := detector.(adapter.SessionScoped); ok {
+		ss.UseSession(session)
+	}
 
 	p := &Poller{
 		Session:      session,

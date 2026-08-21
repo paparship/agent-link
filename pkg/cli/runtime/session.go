@@ -287,11 +287,21 @@ func RunAttach(session string) error {
 	if launcher == nil {
 		return fmt.Errorf("unknown agent type %q for session %q", agent, session)
 	}
+	// Per-session scoping for agents that key state by session (dsh-tui): set
+	// the session and clear stale state before launch, mirroring launchSessions
+	// (issue 47).
+	if ss, ok := launcher.(adapter.SessionScoped); ok {
+		ss.UseSession(session)
+	}
+	if r, ok := launcher.(sessionStateResetter); ok {
+		r.ResetSessionState()
+	}
 	name, args := launcher.Command()
 	// Launch through sh so we can inject root env (e.g. IS_SANDBOX=1 for Claude
 	// Code under root); `exec` hands the pane tty straight to the agent so the
 	// TUI is unaffected. envPrefix is empty when not running as root.
-	inner := rootEnvPrefix(launcher) + "exec " + shellJoin(append([]string{name}, args...))
+	// AGENTLINK_SESSION scopes a per-session agent's bridge state files (#47).
+	inner := "AGENTLINK_SESSION=" + session + " " + rootEnvPrefix(launcher) + "exec " + shellJoin(append([]string{name}, args...))
 	// "-s session" names the session so its poller (which targets "=session")
 	// keeps finding it. Without it tmux assigns an auto-incrementing numeric
 	// name, orphaning the poller and littering numeric sessions (issue 45).

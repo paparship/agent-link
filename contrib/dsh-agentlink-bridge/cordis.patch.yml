@@ -1,0 +1,4 @@
+# dsh-agentlink-bridge bundle patch: exposes agent status to agentlink.
+- insert:
+    - id: agentlink-bridge
+      name: 'dsh-agentlink-bridge'

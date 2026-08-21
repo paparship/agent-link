@@ -56,6 +56,16 @@ type IdleDetector interface {
 	IsPromptEmpty(paneContent string) bool
 }
 
+// SessionScoped is implemented by launchers and detectors whose external state
+// is per agentlink session rather than global. dsh-tui, for example, exposes
+// status through a side-channel file that must be keyed by session, otherwise
+// multiple sessions on one device clobber each other (issue 47). The caller
+// sets the session before use; agents with no per-session state don't
+// implement this, so claude/tclaude are unaffected.
+type SessionScoped interface {
+	UseSession(session string)
+}
+
 // agentSpec describes how to construct the launcher and idle detector for one
 // supported agent type.
 type agentSpec struct {

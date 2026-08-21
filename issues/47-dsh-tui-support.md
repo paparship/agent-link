@@ -156,3 +156,35 @@ Claude Code 支持 `--session-id <uuid>` 启动时指定 id,agentlink 自生成 
 - [ ] `agentlink attach <session>` 通过 `launcher.Command()` 正确启动 `dsh --profile tui`
 - [ ] 构建与测试通过:`go build ./...` + `go test ./...`
 - [ ] 老 config(无 dsh-tui session)不受影响,claude/tclaude 行为不变
+
+---
+
+## 审查发现的缺陷与修复(feat/dsh-tui,2 轮)
+
+初版是"单会话能用"的原型,放进 agentlink 的多会话模型会坏。以下缺陷已在本分支修复。
+
+### B1(阻断)状态文件全局,多会话必串
+- **问题**:bridge 与 `DshTuiDetector` 都读死 `/tmp/dsh-agent-status`。而 `init` 就同时拉起 main+worker,多个 dsh 抢写同一文件、多个 poller 读同一文件 → 忙闲串台。
+- **修复**:状态/session 文件按会话隔离为 `/tmp/dsh-agent-status-<session>`。启动 dsh 时注入 `AGENTLINK_SESSION=<session>` env,bridge 据此写带后缀的文件;detector/launcher 通过新增的 `adapter.SessionScoped{ UseSession(session) }` 接口拿到会话名读对应文件。claude/tclaude 不实现该接口,不受影响。
+
+### B2(阻断)session id 读到旧值 / 并发竞争
+- **问题**:`PostLaunchSessionID` 读死的 `.session` 文件不随进程退出删除,新建会话会立刻读到上一次的旧 id;并发启动互相覆盖。
+- **修复**:除按会话隔离外,新增 `ResetSessionState()`(经 runtime 的 `sessionStateResetter` 接口),启动前清掉本会话的状态文件,确保只读到本次 bridge 写入的 id。
+
+### B3(阻断)PostLaunchSessionID 超时记了假 UUID
+- **问题**:`launchSessions` 先生成 UUID,dsh 的 `NewSessionArgs` 忽略它;若 8s 轮询超时,占位 UUID 被记进 config → `restart --resume <假id>` 失败。
+- **修复**:区分是否 `agentlinkPostLaunchID`;post-launch 型 agent 新建时不记占位 UUID,超时则记 `""`(restart 回退 `--continue`)。claude 仍记它自选的真 id。
+
+### C1(健壮性)文件缺失被当 idle → 提前注入/静默丢消息
+- **问题**:`IsBusy` 读不到文件返回 false(idle),配合 `IsPromptEmpty` 恒 true,在 dsh 启动中或 bridge 未装/崩溃时会往没就绪的 TUI 注入,消息静默丢失。
+- **修复**:`IsBusy` 改为"仅显式 `idle` 才算不忙;缺文件/异常值/`running` 一律算忙"。缺文件视为未就绪、绝不注入,直到出现肯定的 `idle`。
+
+### 仍未解决(需 dsh 侧支持,另行跟踪)
+- **C3**:dsh 若弹工具批准框且此时状态为 `idle`,poller 可能把消息注进确认框。需 dsh 暴露"等待批准"这类中间态才能根治;当前 `dsh --profile tui` 未加免批准参数。
+
+### 涉及文件
+- `pkg/adapter/adapter.go`(新增 `SessionScoped`)、`pkg/adapter/dsh.go`、`pkg/adapter/dsh_detector.go`
+- `pkg/cli/runtime/init.go`(scope/reset/env/B3)、`pkg/cli/runtime/poller.go`(detector 作用域)、`pkg/cli/runtime/session.go`(attach 作用域+env)
+- `contrib/dsh-agentlink-bridge/`(bridge 插件 vendored 进仓库,按会话写文件;与 Go 侧路径契约同版本)
+
+> 注:本分支基于 `origin/main`,不含 #44/#45/#46;它们与本分支都改了 `init.go`/`session.go`,合并时需解决重叠。
