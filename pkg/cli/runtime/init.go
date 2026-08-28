@@ -219,6 +219,15 @@ type sessionStateResetter interface {
 	ResetSessionState()
 }
 
+// ignoresCallerSessionID is implemented by launchers whose agent has no
+// --session-id flag — NewSessionArgs ignores the generated id and the agent
+// mints its own. agentlink must NOT record the placeholder UUID (a bogus id
+// would break a later `restart --resume`); it records "" and relies on
+// --continue. codebuddy implements this (issue 48); claude/tclaude do not.
+type ignoresCallerSessionID interface {
+	ignoresCallerSessionID()
+}
+
 // launchSessions starts tmux session(s) + optional poller under baseDir.
 // Returns a map of session name → Claude session_id.
 //
@@ -280,11 +289,12 @@ func launchSessions(baseDir, defaultAgent string, opts launchOpts) (map[string]s
 		if r, ok := launcher.(sessionStateResetter); ok {
 			r.ResetSessionState()
 		}
-		_, isPostLaunch := launcher.(agentlinkPostLaunchID)
 
 		// Decide launch args + the session id we will record.
 		var args []string
 		var sid string
+		_, isPostLaunch := launcher.(agentlinkPostLaunchID)
+		_, ignoresID := launcher.(ignoresCallerSessionID)
 		if opts.Resume {
 			args = launcher.ResumeArgs("") // --continue
 		} else {
@@ -294,11 +304,14 @@ func launchSessions(baseDir, defaultAgent string, opts launchOpts) (map[string]s
 			}
 			args = launcher.NewSessionArgs(genID)
 			// Agents that honor --session-id (claude) get the id we chose, so it
-			// IS the real id and we record it. Post-launch-id agents (dsh)
-			// ignore the arg and report their real id after launch, so we do
-			// NOT record the placeholder — a bogus id would make a later
-			// `restart --resume` fail (issue 47). sid stays "" until the poll.
-			if !isPostLaunch {
+			// IS the real id and we record it. Agents with no --session-id
+			// flag — whether they report a real id post-launch (dsh, via
+			// agentlinkPostLaunchID) or mint their own and we never learn it
+			// (codebuddy, via ignoresCallerSessionID) — ignore the arg, so we
+			// do NOT record the placeholder; a bogus id would make a later
+			// `restart --resume` fail. sid stays "" and restart uses --continue
+			// (or the post-launch poll fills it for dsh). (issues 47, 48)
+			if !isPostLaunch && !ignoresID {
 				sid = genID
 			}
 		}
